@@ -26,12 +26,23 @@ A clean, fast, local-first Pinterest image, GIF, and MP4 video downloader built 
 
 ## Getting Started
 
+### Web App
+
 ```bash
 bun install
 bun run dev
 ```
 
 Open [http://localhost:3100](http://localhost:3100) in your browser.
+
+### Chrome Extension (Manifest V3)
+
+The standalone Chrome extension lives in [`extension/`](extension/) and works directly in your browser with zero external server required.
+
+1. Open `chrome://extensions` (or `brave://extensions`).
+2. Enable **Developer mode** (top-right).
+3. Click **Load unpacked** and select the `extension/` folder.
+4. Click the **PinFetch** icon on any Pinterest Pin (or right-click any Pin → **Save original with PinFetch**).
 
 ## Scripts
 

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PinFetch</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="16" height="16">
+            <path
+              fill="currentColor"
+              d="M16 6.5a5.7 5.7 0 0 0-5.7 5.7c0 .9.2 1.75.6 2.5L16 25.5l1.7-4.1-2.6-6.7h2l1.9 5 .8-2a5.7 5.7 0 0 0 .9-3.5A5.7 5.7 0 0 0 16 6.5Zm0 3a2.7 2.7 0 1 1 0 5.4 2.7 2.7 0 0 1 0-5.4Z"
+            />
+          </svg>
+        </span>
+        <span class="brand-name">PinFetch</span>
+      </div>
+      <a
+        id="open-web"
+        class="web-link"
+        href="http://localhost:3100"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open PinFetch Web App"
+      >
+        Web App ↗
+      </a>
+    </header>
+
+    <main class="main">
+      <form id="fetch-form" class="input-bar">
+        <input
+          id="url-input"
+          type="url"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Paste pin.it or pinterest.com link"
+          aria-label="Pinterest link"
+        />
+        <button id="paste-btn" type="button" class="btn-ghost" title="Paste from clipboard">
+          Paste
+        </button>
+        <button id="fetch-btn" type="submit" class="btn-primary">
+          Fetch
+        </button>
+      </form>
+
+      <div id="error-box" class="error-box hidden" role="alert"></div>
+
+      <div id="loading-box" class="loading-box hidden">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Resolving original media…</span>
+      </div>
+
+      <div id="empty-box" class="empty-box">
+        <p class="empty-title">Ready to fetch</p>
+        <p class="empty-sub">
+          Open any Pinterest Pin and click PinFetch, or paste a
+          <code>pin.it</code> / <code>pinterest.com</code> link above.
+        </p>
+      </div>
+
+      <section id="result-box" class="result-box hidden">
+        <div class="media-stage">
+          <span id="media-badge" class="media-badge"></span>
+          <img id="preview-img" class="preview-media hidden" alt="Pin media preview" />
+          <video
+            id="preview-video"
+            class="preview-media hidden"
+            controls
+            playsinline
+            loop
+            preload="metadata"
+          ></video>
+        </div>
+
+        <div id="batch-strip" class="batch-strip hidden"></div>
+
+        <div class="meta-row">
+          <span id="filename-label" class="filename"></span>
+          <span id="meta-specs" class="specs"></span>
+        </div>
+
+        <div id="variants-list" class="variants-list"></div>
+
+        <button id="download-btn" type="button" class="btn-download">
+          Download original
+        </button>
+      </section>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

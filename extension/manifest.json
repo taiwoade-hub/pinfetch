@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "PinFetch",
+  "version": "1.0.0",
+  "description": "Fast, clean Pinterest image, GIF, and MP4 video downloader. Saves originals directly with zero re-encoding.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "PinFetch — Save original media",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "downloads",
+    "contextMenus",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://pin.it/*",
+    "https://*.pinterest.com/*",
+    "https://api.pinterest.com/*",
+    "https://widgets.pinterest.com/*",
+    "https://*.pinimg.com/*"
+  ]
+}
