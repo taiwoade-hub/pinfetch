@@ -61,8 +61,30 @@ interface PinFetchState {
 /** Abort controllers for in-flight downloads (module-level, never persisted). */
 const controllers = new Map<string, AbortController>();
 
-function variantOf(item: MediaItem, variantId: string | undefined): MediaVariant {
+export function variantOf(item: MediaItem, variantId: string | undefined): MediaVariant {
   return item.variants.find((candidate) => candidate.id === variantId) ?? item.variants[0];
+}
+
+export function filenameForVariant(
+  item: MediaItem,
+  variant: MediaVariant | undefined,
+  prefix: string,
+): { filename: string; ext: string } {
+  const ext =
+    variant?.kind === "local" && variant.file
+      ? extensionFromFile(variant.file)
+      : extensionFromUrl(variant?.url, item.kind);
+  const suffix =
+    variant && !variant.isOriginal && variant.width && variant.height
+      ? `-${variant.width}x${variant.height}`
+      : "";
+  const filename = buildFilename({
+    base: `${item.title}${suffix}`,
+    ext,
+    prefix,
+    kind: item.kind,
+  });
+  return { filename, ext };
 }
 
 function releaseItems(items: MediaItem[]): void {
@@ -206,7 +228,20 @@ export const usePinfetch = create<PinFetchState>()(
       setActiveItem: (id) => set({ activeId: id }),
 
       selectVariant: (itemId, variantId) =>
-        set((state) => ({ selectedVariant: { ...state.selectedVariant, [itemId]: variantId } })),
+        set((state) => {
+          const prevVariant = state.selectedVariant[itemId];
+          const prevDownload = state.downloads[itemId];
+          const downloads =
+            prevVariant !== variantId &&
+            prevDownload &&
+            (prevDownload.phase === "complete" || prevDownload.phase === "error")
+              ? { ...state.downloads, [itemId]: { phase: "idle" as const, progress: 0 } }
+              : state.downloads;
+          return {
+            selectedVariant: { ...state.selectedVariant, [itemId]: variantId },
+            downloads,
+          };
+        }),
 
       startDownload: async (itemId) => {
         const state = get();
@@ -214,6 +249,8 @@ export const usePinfetch = create<PinFetchState>()(
         if (!item) return;
         const variant = variantOf(item, state.selectedVariant[itemId]);
         if (state.downloads[itemId]?.phase === "downloading") return;
+
+        const { filename, ext } = filenameForVariant(item, variant, state.settings.filenamePrefix);
 
         const controller = new AbortController();
         controllers.set(itemId, controller);
@@ -239,19 +276,9 @@ export const usePinfetch = create<PinFetchState>()(
                   },
                 })),
               controller.signal,
+              filename,
             );
           }
-
-          const ext =
-            variant.kind === "local" && variant.file
-              ? extensionFromFile(variant.file)
-              : extensionFromUrl(variant.url, item.kind);
-          const filename = buildFilename({
-            base: item.title,
-            ext,
-            prefix: get().settings.filenamePrefix,
-            kind: item.kind,
-          });
 
           saveBlob(blob, filename);
 
@@ -263,7 +290,7 @@ export const usePinfetch = create<PinFetchState>()(
             item.kind === "image"
               ? (variant.url ?? item.previewUrl ?? item.sourceUrl)
               : item.posterUrl;
-          const thumbUrl = thumbSource ? await makeThumb(thumbSource, item.kind) : undefined;
+          const thumbUrl = thumbSource ? await makeThumb(thumbSource) : undefined;
 
           const entry: HistoryEntry = {
             id: `${itemId}-${Date.now().toString(36)}`,
@@ -364,5 +391,3 @@ export const usePinfetch = create<PinFetchState>()(
     },
   ),
 );
-
-export { variantOf };

@@ -30,8 +30,8 @@ export function PinFetchApp() {
     <MotionConfig reducedMotion={animations ? "user" : "always"}>
       <div className="flex min-h-screen flex-col bg-background">
         <Navbar />
-        <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
-          <AnimatePresence mode="wait">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-24 pt-5 sm:px-6 sm:py-8">
+          <AnimatePresence mode="popLayout" initial={false}>
             <motion.div
               key={view}
               variants={viewVariants}

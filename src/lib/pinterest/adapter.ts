@@ -4,19 +4,17 @@ import { type ParsedSource } from "./validator";
 /**
  * PinFetch — source adapter.
  *
- * Everything here runs in the browser. Media is only resolved through:
- *   1. Direct i.pinimg.com / v.pinimg.com media URLs (Pinterest's public CDN).
- *   2. Pinterest's public oEmbed endpoint for Pin pages — used only when the
- *      browser is actually allowed to reach it. No hidden endpoints, no
- *      scraping, no login bypasses. When a source is inaccessible, we say so.
- *   3. Files that live on the user's device.
- *   4. Same-origin samples hosted by PinFetch.
+ * Resolves:
+ *   1. Pinterest URLs (`pin.it` short links, `pinterest.*` Pin pages, and direct
+ *      `i.pinimg.com` / `v*.pinimg.com` CDN links) through `/api/resolve`.
+ *   2. Files that live on the user's device.
+ *   3. Same-origin samples hosted by PinFetch.
  */
 
 export type AdapterErrorCode =
-  | "inaccessible" // browser couldn't read the source (CORS / network / private)
-  | "unsupported" // wrong format / kind of link
-  | "no-variants"; // source reachable but no usable media found
+  | "inaccessible"
+  | "unsupported"
+  | "no-variants";
 
 export class SourceInaccessibleError extends Error {
   code: AdapterErrorCode;
@@ -39,7 +37,7 @@ export interface PinterestSourceAdapter {
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
 const PROBE_TIMEOUT_MS = 7_000;
-const OEMBED_TIMEOUT_MS = 8_000;
+const RESOLVE_API_TIMEOUT_MS = 35_000;
 
 export interface ImageProbe {
   width: number;
@@ -53,6 +51,7 @@ export interface VideoProbe {
 }
 
 export function probeImage(url: string): Promise<ImageProbe | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
     const timer = window.setTimeout(() => {
@@ -78,6 +77,7 @@ export function probeImage(url: string): Promise<ImageProbe | null> {
 }
 
 export function probeVideo(url: string): Promise<VideoProbe | null> {
+  if (typeof document === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     const video = document.createElement("video");
     const timer = window.setTimeout(() => {
@@ -97,12 +97,11 @@ export function probeVideo(url: string): Promise<VideoProbe | null> {
           : null,
       );
     video.onerror = () => finish(null);
-    video.referrerPolicy = "no-referrer";
     video.src = url;
   });
 }
 
-/** HEAD request for a content-length; resolves undefined when not exposed. */
+/** HEAD request for same-origin sample sizes. */
 async function probeRemoteSize(url: string): Promise<number | undefined> {
   try {
     const res = await fetch(url, { method: "HEAD", referrerPolicy: "no-referrer" });
@@ -117,156 +116,92 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Size segments offered by the public pinimg CDN, largest first. */
-const PINIMG_IMAGE_CANDIDATES = ["originals", "1200x", "736x", "564x", "474x", "236x"];
+async function resolveViaServerApi(source: ParsedSource): Promise<MediaItem[]> {
+  let res: Response | null = null;
+  let lastErr: unknown;
 
-function withSizeSegment(url: URL, segment: string): string {
-  const clone = new URL(url.toString());
-  const parts = clone.pathname.split("/").filter(Boolean);
-  if (parts.length >= 2) {
-    parts[parts.length - 2] = segment;
-    clone.pathname = `/${parts.join("/")}`;
-  }
-  return clone.toString();
-}
-
-async function resolvePinimgImage(source: Extract<ParsedSource, { kind: "pinimg-image" }>): Promise<MediaItem[]> {
-  const url = new URL(source.url);
-  const candidates = Array.from(new Set([source.sizeSegment, ...PINIMG_IMAGE_CANDIDATES]));
-  const probes = await Promise.all(candidates.map((segment) => probeImage(withSizeSegment(url, segment))));
-
-  const variants: MediaVariant[] = [];
-  candidates.forEach((segment, index) => {
-    const probe = probes[index];
-    if (!probe) return;
-    variants.push({
-      id: segment,
-      label: segment === "originals" ? "Original" : `${probe.width} × ${probe.height}`,
-      kind: "remote",
-      url: withSizeSegment(url, segment),
-      width: probe.width,
-      height: probe.height,
-      isOriginal: segment === "originals" || segment === source.sizeSegment,
-    });
-  });
-
-  if (variants.length === 0) {
-    throw new SourceInaccessibleError(
-      "inaccessible",
-      "Your browser couldn't load this image from i.pinimg.com.",
-      "The file may be private, removed, or unreachable from your network. If you can see it on Pinterest, right-click it and drag the file here instead.",
-    );
-  }
-
-  // Keep the user's exact URL first, then everything by area, largest first.
-  variants.sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0));
-
-  const original = variants.find((v) => v.id === source.sizeSegment) ?? variants[0];
-  original.sizeBytes = await probeRemoteSize(original.url as string);
-
-  return [
-    {
-      id: uid("pinimg"),
-      kind: "image",
-      source: "pinimg",
-      title: source.fileBase,
-      sourceUrl: source.url,
-      variants,
-      resolvedAt: Date.now(),
-    },
-  ];
-}
-
-async function resolvePinimgVideo(source: Extract<ParsedSource, { kind: "pinimg-video" }>): Promise<MediaItem[]> {
-  const probe = await probeVideo(source.url);
-  const sizeBytes = await probeRemoteSize(source.url);
-  if (!probe) {
-    throw new SourceInaccessibleError(
-      "inaccessible",
-      "Your browser couldn't load this video from v.pinimg.com.",
-      "The video may be private, expired, or unreachable from your network. Drop the video file here to save it directly.",
-    );
-  }
-  const variant: MediaVariant = {
-    id: "original",
-    label: "Original",
-    kind: "remote",
-    url: source.url,
-    width: probe.width,
-    height: probe.height,
-    sizeBytes,
-    isOriginal: true,
-  };
-  return [
-    {
-      id: uid("pinvideo"),
-      kind: "video",
-      source: "pinimg",
-      title: source.fileBase,
-      sourceUrl: source.url,
-      variants: [variant],
-      resolvedAt: Date.now(),
-    },
-  ];
-}
-
-interface OembedPayload {
-  thumbnail_url?: string;
-  title?: string;
-  width?: number;
-  height?: number;
-}
-
-async function resolvePinPage(source: Extract<ParsedSource, { kind: "pin-page" }>): Promise<MediaItem[]> {
-  let payload: OembedPayload;
-  try {
-    const res = await fetch(
-      `https://www.pinterest.com/oembed.json?url=${encodeURIComponent(source.url)}`,
-      { signal: AbortSignal.timeout(OEMBED_TIMEOUT_MS), referrerPolicy: "no-referrer" },
-    );
-    if (!res.ok) {
-      throw new Error(String(res.status));
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      res = await fetch("/api/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: source.url }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(RESOLVE_API_TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
     }
-    payload = (await res.json()) as OembedPayload;
+  }
+
+  if (!res) {
+    const isTimeout =
+      lastErr instanceof Error &&
+      (lastErr.name === "TimeoutError" || lastErr.name === "AbortError");
+    throw new SourceInaccessibleError(
+      "inaccessible",
+      isTimeout
+        ? "Pinterest took too long to respond."
+        : "Couldn't reach the PinFetch resolver.",
+      isTimeout
+        ? "Please try clicking Find media again."
+        : "Make sure the PinFetch server is running and reload this page.",
+    );
+  }
+
+  let data: {
+    items?: MediaItem[];
+    error?: string;
+    guidance?: string;
+    code?: AdapterErrorCode;
+  };
+  try {
+    data = (await res.json()) as typeof data;
   } catch {
     throw new SourceInaccessibleError(
       "inaccessible",
-      "This Pin page can't be read directly by a web app.",
-      "Browsers block cross-site reads of Pinterest pages. Instead: right-click the Pin's image or video and copy its address (an i.pinimg.com or v.pinimg.com link), then paste it above — or drop the file here.",
+      "Received an invalid response while resolving that link.",
+      "Please try again in a moment.",
     );
   }
 
-  const thumb = payload.thumbnail_url;
-  if (!thumb) {
+  if (!res.ok || !data.items) {
     throw new SourceInaccessibleError(
-      "no-variants",
-      "Pinterest returned a page without media we can use.",
-      "The Pin may be a story or an idea pin with protected media. Try copying the image or video address directly.",
+      data.code ?? "inaccessible",
+      data.error ?? "Couldn't read media from that Pinterest link.",
+      data.guidance ?? "Make sure the Pin is public and try again.",
     );
   }
 
-  const probe = await probeImage(thumb);
-  const variant: MediaVariant = {
-    id: "oembed",
-    label: "Original",
-    kind: "remote",
-    url: thumb,
-    width: probe?.width ?? payload.width,
-    height: probe?.height ?? payload.height,
-    isOriginal: true,
-  };
-  const title = (payload.title ?? source.pinId ?? "pinterest-pin").slice(0, 60).trim();
-  return [
-    {
-      id: uid("pinpage"),
-      kind: "image",
-      source: "pin-page",
-      title: title.toLowerCase().replace(/\s+/g, "-"),
-      sourceUrl: source.url,
-      variants: [variant],
-      resolvedAt: Date.now(),
-    },
-  ];
+  // Fill video metadata client-side when pasting a direct MP4 link that had no Pidgets dimensions.
+  const enriched = await Promise.all(
+    data.items.map(async (item) => {
+      if (item.kind === "video") {
+        const primary = item.variants[0];
+        if (primary?.url && (!primary.width || !primary.height || !item.durationSeconds)) {
+          const vProbe = await probeVideo(`/api/download?url=${encodeURIComponent(primary.url)}`);
+          if (vProbe) {
+            return {
+              ...item,
+              durationSeconds: item.durationSeconds ?? vProbe.duration,
+              variants: item.variants.map((v, idx) =>
+                idx === 0
+                  ? { ...v, width: v.width ?? vProbe.width, height: v.height ?? vProbe.height }
+                  : v,
+              ),
+            };
+          }
+        }
+      }
+      return item;
+    }),
+  );
+
+  return enriched;
 }
 
 const SUPPORTED_FILE_PREFIXES = ["image/", "video/"];
@@ -284,6 +219,7 @@ async function resolveFile(file: File): Promise<MediaItem | null> {
 
   let width: number | undefined;
   let height: number | undefined;
+  let durationSeconds: number | undefined;
   if (kind === "image") {
     const probe = await probeImage(previewUrl);
     width = probe?.width;
@@ -292,6 +228,7 @@ async function resolveFile(file: File): Promise<MediaItem | null> {
     const probe = await probeVideo(previewUrl);
     width = probe?.width;
     height = probe?.height;
+    durationSeconds = probe?.duration;
   }
 
   const variant: MediaVariant = {
@@ -311,6 +248,7 @@ async function resolveFile(file: File): Promise<MediaItem | null> {
     source: "local",
     title,
     previewUrl,
+    durationSeconds,
     variants: [variant],
     resolvedAt: Date.now(),
   };
@@ -367,18 +305,34 @@ export const SAMPLES: SampleDef[] = [
 
 async function resolveSampleDef(def: SampleDef): Promise<MediaItem[]> {
   const variantList: MediaVariant[] = [];
+  let durationSeconds: number | undefined;
   for (const v of def.variants) {
-    const probe = def.kind === "image" ? await probeImage(v.url) : await probeVideo(v.url);
-    variantList.push({
-      id: v.label.toLowerCase(),
-      label: v.label,
-      kind: "remote",
-      url: v.url,
-      width: probe?.width,
-      height: probe?.height,
-      sizeBytes: await probeRemoteSize(v.url),
-      isOriginal: v.isOriginal,
-    });
+    if (def.kind === "image") {
+      const probe = await probeImage(v.url);
+      variantList.push({
+        id: v.label.toLowerCase(),
+        label: v.label,
+        kind: "remote",
+        url: v.url,
+        width: probe?.width,
+        height: probe?.height,
+        sizeBytes: await probeRemoteSize(v.url),
+        isOriginal: v.isOriginal,
+      });
+    } else {
+      const probe = await probeVideo(v.url);
+      durationSeconds = probe?.duration;
+      variantList.push({
+        id: v.label.toLowerCase(),
+        label: v.label,
+        kind: "remote",
+        url: v.url,
+        width: probe?.width,
+        height: probe?.height,
+        sizeBytes: await probeRemoteSize(v.url),
+        isOriginal: v.isOriginal,
+      });
+    }
   }
   return [
     {
@@ -387,6 +341,7 @@ async function resolveSampleDef(def: SampleDef): Promise<MediaItem[]> {
       source: "sample",
       title: def.title,
       posterUrl: def.kind === "video" ? def.poster : undefined,
+      durationSeconds,
       variants: variantList,
       resolvedAt: Date.now(),
     },
@@ -395,16 +350,7 @@ async function resolveSampleDef(def: SampleDef): Promise<MediaItem[]> {
 
 export const adapter: PinterestSourceAdapter = {
   async resolveUrl(source: ParsedSource) {
-    switch (source.kind) {
-      case "pinimg-image":
-        return resolvePinimgImage(source);
-      case "pinimg-video":
-        return resolvePinimgVideo(source);
-      case "pin-page":
-        return resolvePinPage(source);
-      default:
-        return [];
-    }
+    return resolveViaServerApi(source);
   },
 
   async resolveFiles(files) {
@@ -420,7 +366,11 @@ export const adapter: PinterestSourceAdapter = {
       (item): item is MediaItem => item !== null,
     );
     if (items.length === 0) {
-      throw new SourceInaccessibleError("unsupported", "Those files couldn't be read.", "Try a standard image or video file.");
+      throw new SourceInaccessibleError(
+        "unsupported",
+        "Those files couldn't be read.",
+        "Try a standard image or video file.",
+      );
     }
     return items;
   },
@@ -438,6 +388,8 @@ export function sourceLabel(source: SourceKind): string {
       return "pinterest.com CDN";
     case "pin-page":
       return "pinterest.com";
+    case "pin-it":
+      return "pin.it → pinterest.com";
     case "local":
       return "This device";
     case "sample":

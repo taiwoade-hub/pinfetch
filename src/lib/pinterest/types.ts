@@ -9,8 +9,9 @@ export type MediaKind = "image" | "video";
 
 /** Where a media item came from. */
 export type SourceKind =
-  | "pinimg" // direct i.pinimg.com / v.pinimg.com media URL
-  | "pin-page" // pinterest.com pin page (resolved through permitted sources only)
+  | "pinimg" // direct i.pinimg.com / v*.pinimg.com media URL
+  | "pin-page" // pinterest.com pin page
+  | "pin-it" // pin.it short link expanded to a Pin
   | "local" // a file the user dragged / picked on their device
   | "sample"; // same-origin sample hosted by PinFetch (demo of the full flow)
 
@@ -38,6 +39,8 @@ export interface MediaItem {
   sourceUrl?: string;
   /** Poster frame for videos. */
   posterUrl?: string;
+  /** Duration in seconds for videos. */
+  durationSeconds?: number;
   /** In-page preview URL for local files (object URL, revoked after use). */
   previewUrl?: string;
   variants: MediaVariant[];

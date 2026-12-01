@@ -1,39 +1,30 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { CheckCircle2, FileImage, Link2, XCircle } from "lucide-react";
+import { Check, Upload, X } from "lucide-react";
 import { useDragDrop, type DragPhase } from "@/hooks/useDragDrop";
 import { overlayVariants } from "@/lib/animations";
 
-/**
- * PinFetch — the hidden drop surface.
- *
- * Invisible in the normal interface. While something is dragged over the page
- * it springs in; on drop or cancel it fades out. It never intercepts pointer
- * events itself (pointer-events-none) so the window-level handlers own the
- * drop.
- */
-
 const CONTENT: Record<
   Exclude<DragPhase, "idle">,
-  { icon: typeof Link2; title: string; sub: string; tone: "accept" | "reject" | "done" }
+  { icon: typeof Upload; title: string; sub: string; tone: "accept" | "reject" | "done" }
 > = {
   active: {
-    icon: Link2,
-    title: "Drop to add to PinFetch",
-    sub: "Pinterest links, images and videos",
+    icon: Upload,
+    title: "Drop link or file",
+    sub: "Pinterest links, images, GIFs, or MP4 videos",
     tone: "accept",
   },
   accepted: {
-    icon: CheckCircle2,
-    title: "Added",
-    sub: "Resolving your media…",
+    icon: Check,
+    title: "Dropped",
+    sub: "Loading media…",
     tone: "done",
   },
   rejected: {
-    icon: XCircle,
+    icon: X,
     title: "Not supported",
-    sub: "Only Pinterest links, images and videos",
+    sub: "Drop a Pinterest link, image, GIF, or video",
     tone: "reject",
   },
 };
@@ -52,46 +43,38 @@ export function DropOverlay() {
           initial="hidden"
           animate="show"
           exit="exit"
-          className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-background/90"
+          className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-background/80 p-4"
           role="status"
           aria-live="polite"
         >
           <div
             className={
               content.tone === "reject"
-                ? "absolute inset-3 rounded-2xl border-2 border-dashed border-destructive sm:inset-6"
+                ? "flex w-full max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-destructive bg-card px-6 py-8 text-center"
                 : content.tone === "done"
-                  ? "absolute inset-3 rounded-2xl border-2 border-dashed border-foreground/40 sm:inset-6"
-                  : "absolute inset-3 rounded-2xl border-2 border-dashed border-primary sm:inset-6"
+                  ? "flex w-full max-w-sm flex-col items-center gap-3 rounded-2xl border border-border bg-card px-6 py-8 text-center"
+                  : "flex w-full max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-card px-6 py-8 text-center"
             }
-            aria-hidden="true"
-          />
-          <div className="flex flex-col items-center gap-4 text-center">
-            <div
+          >
+            <span
               className={
                 content.tone === "reject"
-                  ? "grid size-16 place-items-center rounded-2xl bg-destructive/10 text-destructive"
+                  ? "grid size-12 place-items-center rounded-xl bg-destructive text-white"
                   : content.tone === "done"
-                    ? "grid size-16 place-items-center rounded-2xl bg-primary/10 text-primary"
-                    : "grid size-16 place-items-center rounded-2xl bg-primary text-primary-foreground"
+                    ? "grid size-12 place-items-center rounded-xl bg-secondary text-foreground"
+                    : "grid size-12 place-items-center rounded-xl bg-primary text-primary-foreground"
               }
             >
-              {phase === "active" ? (
-                <FileImage className="size-7" />
-              ) : (
-                <content.icon className="size-7" />
-              )}
-            </div>
+              <content.icon className="size-5" />
+            </span>
             <div className="space-y-1">
-              <p className="text-xl font-semibold tracking-tight text-foreground">
+              <p className="text-base font-semibold tracking-tight text-foreground">
                 {content.title}
               </p>
-              <p className="text-sm text-muted-foreground">{content.sub}</p>
+              <p className="text-xs text-muted-foreground">{content.sub}</p>
             </div>
             {phase === "active" ? (
-              <p className="text-xs text-muted-foreground/70">
-                Press Esc to cancel
-              </p>
+              <p className="font-mono text-[11px] text-muted-foreground/75">Esc to cancel</p>
             ) : null}
           </div>
         </motion.div>

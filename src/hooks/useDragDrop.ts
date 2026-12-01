@@ -9,14 +9,15 @@ import { extractUrl, validateInput } from "@/lib/pinterest/validator";
 /**
  * PinFetch — hidden drag-and-drop.
  *
- * No permanent drop zone. A full-page surface appears only while something is
- * being dragged, reads whatever the browser exposes (files, uri-list, plain
- * text), and rejects anything it can't honestly use.
+ * A clean overlay appears only while dragging over the window and clears
+ * immediately after a drop (or as soon as media is shown), never sticking on
+ * screen.
  */
 
 export type DragPhase = "idle" | "active" | "accepted" | "rejected";
 
-const FLASH_MS = 600;
+const ACCEPT_FLASH_MS = 280;
+const REJECT_FLASH_MS = 550;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -27,6 +28,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useDragDrop(): DragPhase {
   const [phase, setPhase] = useState<DragPhase>("idle");
+  const phaseRef = useRef<DragPhase>("idle");
   const depth = useRef(0);
   const cancelled = useRef(false);
   const flashTimer = useRef<number | null>(null);
@@ -34,15 +36,57 @@ export function useDragDrop(): DragPhase {
   const resolve = usePinfetch((s) => s.resolveUrl);
   const resolveFiles = usePinfetch((s) => s.resolveFiles);
   const setInputUrl = usePinfetch((s) => s.setInputUrl);
+  const items = usePinfetch((s) => s.items);
+  const resolving = usePinfetch((s) => s.resolving);
 
-  const flash = useCallback((next: "accepted" | "rejected") => {
+  const setPhaseSync = useCallback((next: DragPhase) => {
+    phaseRef.current = next;
     setPhase(next);
-    if (flashTimer.current) window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => {
-      depth.current = 0;
-      setPhase("idle");
-    }, FLASH_MS);
   }, []);
+
+  const clearFlashTimer = useCallback(() => {
+    if (flashTimer.current !== null) {
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = null;
+    }
+  }, []);
+
+  const dismiss = useCallback(() => {
+    clearFlashTimer();
+    depth.current = 0;
+    setPhaseSync("idle");
+  }, [clearFlashTimer, setPhaseSync]);
+
+  const flash = useCallback(
+    (next: "accepted" | "rejected") => {
+      clearFlashTimer();
+      depth.current = 0;
+      setPhaseSync(next);
+      flashTimer.current = window.setTimeout(
+        () => {
+          flashTimer.current = null;
+          depth.current = 0;
+          setPhaseSync("idle");
+        },
+        next === "accepted" ? ACCEPT_FLASH_MS : REJECT_FLASH_MS,
+      );
+    },
+    [clearFlashTimer, setPhaseSync],
+  );
+
+  // If media finishes resolving while the brief "accepted" state is showing, dismiss immediately.
+  useEffect(() => {
+    if (!resolving && items.length > 0 && phaseRef.current === "accepted") {
+      clearFlashTimer();
+      depth.current = 0;
+      phaseRef.current = "idle";
+      const id = window.requestAnimationFrame(() => setPhase("idle"));
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [resolving, items, clearFlashTimer]);
+
+  // Cleanup timer only on unmount (never on phase changes).
+  useEffect(() => clearFlashTimer, [clearFlashTimer]);
 
   useEffect(() => {
     const onDragEnter = (e: DragEvent) => {
@@ -50,11 +94,12 @@ export function useDragDrop(): DragPhase {
       e.preventDefault();
       cancelled.current = false;
       depth.current += 1;
-      if (phase !== "accepted" && phase !== "rejected") setPhase("active");
+      if (phaseRef.current === "idle") {
+        setPhaseSync("active");
+      }
     };
 
     const onDragOver = (e: DragEvent) => {
-      // Required so the browser lets us receive the drop instead of navigating.
       if (isEditableTarget(e.target)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -63,10 +108,21 @@ export function useDragDrop(): DragPhase {
     const onDragLeave = (e: DragEvent) => {
       if (isEditableTarget(e.target)) return;
       e.preventDefault();
-      depth.current -= 1;
-      if (depth.current <= 0 && phase === "active") {
-        depth.current = 0;
-        setPhase("idle");
+      depth.current = Math.max(0, depth.current - 1);
+      if (depth.current === 0 && phaseRef.current === "active") {
+        setPhaseSync("idle");
+      }
+    };
+
+    const onDragEnd = () => {
+      if (phaseRef.current === "active") {
+        dismiss();
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (phaseRef.current === "active") {
+        dismiss();
       }
     };
 
@@ -85,10 +141,11 @@ export function useDragDrop(): DragPhase {
 
       if (cancelled.current) {
         cancelled.current = false;
+        dismiss();
         return;
       }
 
-      // 1) Local files — the browser always exposes these fully.
+      // 1) Local files — images, GIFs, and videos.
       const files = Array.from(dt.files ?? []);
       if (files.length > 0) {
         const supported = files.filter(isSupportedFile);
@@ -98,20 +155,20 @@ export function useDragDrop(): DragPhase {
           void resolveFiles(supported);
           if (rejected > 0) {
             toast.warning(`${rejected} file${rejected > 1 ? "s were" : " was"} skipped`, {
-              description: "PinFetch accepts images and videos up to 512 MB.",
+              description: "PinFetch accepts images, GIFs, and videos up to 512 MB.",
             });
           }
         } else {
           flash("rejected");
           toast.error("Unsupported file type", {
-            description: "PinFetch accepts image and video files.",
-            duration: 8000,
+            description: "PinFetch accepts image, GIF, and video files.",
+            duration: 7000,
           });
         }
         return;
       }
 
-      // 2) Links — uri-list first, then any plain text that contains a URL.
+      // 2) Links — uri-list first, then plain text containing a URL.
       const uriList = dt.getData("text/uri-list");
       const plain = dt.getData("text/plain");
       const text = uriList || plain;
@@ -120,8 +177,8 @@ export function useDragDrop(): DragPhase {
       if (!url) {
         flash("rejected");
         toast.error("That item doesn't contain a link", {
-          description: "Browsers only expose dragged text and files — drop a Pinterest link, an image, or a video.",
-          duration: 8000,
+          description: "Drop a Pinterest link, an image, a GIF, or a video.",
+          duration: 7000,
         });
         return;
       }
@@ -135,33 +192,35 @@ export function useDragDrop(): DragPhase {
         flash("rejected");
         toast.error(validation.error, {
           description: validation.hint,
-          duration: 9000,
+          duration: 8000,
         });
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && phase === "active") {
+      if (e.key === "Escape" && phaseRef.current !== "idle") {
         cancelled.current = true;
-        depth.current = 0;
-        setPhase("idle");
+        dismiss();
       }
     };
 
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragend", onDragEnd);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("drop", onDrop);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("dragenter", onDragEnter);
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragend", onDragEnd);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("keyup", onKeyUp);
-      if (flashTimer.current) window.clearTimeout(flashTimer.current);
     };
-  }, [phase, flash, resolve, resolveFiles, setInputUrl]);
+  }, [dismiss, flash, resolve, resolveFiles, setInputUrl, setPhaseSync]);
 
   return phase;
 }

@@ -1,5 +1,6 @@
 import { get, set } from "idb-keyval";
 import type { HistoryEntry } from "@/lib/pinterest/types";
+import { toStreamUrl } from "@/lib/downloader/download";
 
 /**
  * PinFetch — local download history.
@@ -47,15 +48,19 @@ export async function clearHistory(): Promise<HistoryEntry[]> {
 }
 
 /**
- * Build a small thumbnail (data URL) for history rows. Cross-origin sources
- * without CORS headers taint the canvas, so we fall back to the remote URL —
- * never a blob URL, which would die with the page.
+ * Build a small thumbnail (data URL) for history rows from an image URL or
+ * video poster image URL. Routes pinimg.com URLs through `/api/download` so
+ * canvas readback succeeds cleanly without CORS taint.
  */
-export async function makeThumb(sourceUrl: string, kind: "image" | "video"): Promise<string | undefined> {
-  if (kind === "video") return undefined;
+export async function makeThumb(sourceUrl: string): Promise<string | undefined> {
+  if (!sourceUrl) return undefined;
+  const isBlobUrl = sourceUrl.startsWith("blob:");
+  const loadUrl = isBlobUrl ? sourceUrl : toStreamUrl(sourceUrl);
   try {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!isBlobUrl) {
+      img.crossOrigin = "anonymous";
+    }
     img.referrerPolicy = "no-referrer";
     const loaded = await new Promise<boolean>((resolve) => {
       const timer = window.setTimeout(() => resolve(false), 6_000);
@@ -67,9 +72,11 @@ export async function makeThumb(sourceUrl: string, kind: "image" | "video"): Pro
         window.clearTimeout(timer);
         resolve(false);
       };
-      img.src = sourceUrl;
+      img.src = loadUrl;
     });
-    if (!loaded || !img.naturalWidth) return sourceUrl;
+    if (!loaded || !img.naturalWidth) {
+      return isBlobUrl ? undefined : sourceUrl;
+    }
     const scale = Math.min(1, 128 / Math.max(img.naturalWidth, img.naturalHeight));
     const width = Math.max(1, Math.round(img.naturalWidth * scale));
     const height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -77,11 +84,11 @@ export async function makeThumb(sourceUrl: string, kind: "image" | "video"): Pro
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return sourceUrl;
+    if (!ctx) return isBlobUrl ? undefined : sourceUrl;
     ctx.drawImage(img, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-    return dataUrl.length < 200_000 ? dataUrl : sourceUrl;
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+    return dataUrl.length < 200_000 ? dataUrl : isBlobUrl ? undefined : sourceUrl;
   } catch {
-    return sourceUrl;
+    return isBlobUrl ? undefined : sourceUrl;
   }
 }

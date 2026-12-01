@@ -1,12 +1,10 @@
 /**
  * PinFetch — browser download engine.
  *
- * Two paths, both local to the browser:
- *   1. Permitted blob fetch (streamed, with progress) — used when the source
- *      allows cross-origin reads.
- *   2. A local File the user already provided.
- * When a remote fetch is blocked, we surface an explicit error with a
- * navigation fallback rather than pretending the download worked.
+ * Streams remote pinimg.com files through PinFetch's `/api/download` route so
+ * browser CORS never blocks saving the original file and byte progress is
+ * reported accurately. Same-origin assets and local File objects are read
+ * directly.
  */
 
 import { MAX_DOWNLOAD_BYTES } from "@/lib/pinterest/adapter";
@@ -38,6 +36,18 @@ export type ProgressHandler = (event: DownloadProgressEvent) => void;
 /** Revoke a temporary object URL once the browser has consumed it. */
 const REVOKE_DELAY_MS = 20_000;
 
+const PINIMG_REMOTE_RE = /^https?:\/\/(?:i|v\d*)\.pinimg\.com\//i;
+
+/** Route pinimg.com URLs through the same-origin streaming proxy to avoid CORS blocks. */
+export function toStreamUrl(url: string, filename?: string): string {
+  if (PINIMG_REMOTE_RE.test(url)) {
+    const params = new URLSearchParams({ url });
+    if (filename) params.set("filename", filename);
+    return `/api/download?${params.toString()}`;
+  }
+  return url;
+}
+
 export function saveBlob(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -51,10 +61,16 @@ export function saveBlob(blob: Blob, filename: string): void {
 }
 
 /** Streamed fetch with progress. Throws DownloadError with actionable info. */
-export async function fetchBlob(url: string, onProgress?: ProgressHandler, signal?: AbortSignal): Promise<Blob> {
+export async function fetchBlob(
+  url: string,
+  onProgress?: ProgressHandler,
+  signal?: AbortSignal,
+  filename?: string,
+): Promise<Blob> {
+  const fetchTarget = toStreamUrl(url, filename);
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetch(fetchTarget, {
       signal,
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -65,14 +81,19 @@ export async function fetchBlob(url: string, onProgress?: ProgressHandler, signa
     }
     throw new DownloadError(
       "network",
-      "Your browser blocked direct access to this file.",
-      "The source doesn't allow web apps to fetch it (CORS). You can still open the direct link and save it from there, or drag the file into PinFetch.",
+      "Couldn't download this file right now.",
+      "You can open the direct link to save it from your browser, or try again.",
       url,
     );
   }
 
   if (!res.ok) {
-    throw new DownloadError("http", `The source responded with ${res.status}.`, "The file may have been removed. Try the direct link.", url);
+    throw new DownloadError(
+      "http",
+      `The source responded with ${res.status}.`,
+      "The file may have been removed. Try opening the direct link.",
+      url,
+    );
   }
 
   const totalHeader = res.headers.get("content-length");

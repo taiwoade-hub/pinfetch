@@ -1,9 +1,11 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { FileText, Gauge, History, Lock, Palette, Trash2 } from "lucide-react";
 import { usePinfetch } from "@/lib/store";
 import { buildFilename } from "@/lib/downloader/filename";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -54,6 +56,13 @@ export function SettingsView() {
   const historyCount = usePinfetch((s) => s.history.length);
   const clearAllHistory = usePinfetch((s) => s.clearAllHistory);
   const { theme, setTheme } = useTheme();
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+
+  const activeTheme = mounted ? (theme ?? "system") : "system";
 
   const previewName = buildFilename({
     base: "scandinavian-bedroom",
@@ -70,7 +79,7 @@ export function SettingsView() {
         description="Light, dark, or follow your system."
       >
         <RadioGroup
-          value={theme ?? "system"}
+          value={activeTheme}
           onValueChange={setTheme}
           className="grid grid-cols-3 gap-2"
           aria-label="Theme"
@@ -78,7 +87,12 @@ export function SettingsView() {
           {(["light", "dark", "system"] as const).map((option) => (
             <label
               key={option}
-              className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm font-medium capitalize transition-colors hover:border-input data-[state=checked]:border-primary"
+              className={cn(
+                "flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium capitalize transition-colors",
+                activeTheme === option
+                  ? "border-primary/60 ring-1 ring-primary/20"
+                  : "border-border hover:border-input",
+              )}
             >
               <RadioGroupItem value={option} id={`theme-${option}`} />
               {option}
@@ -194,26 +208,24 @@ export function SettingsView() {
         title="Privacy & source policy"
         description="What PinFetch does and doesn't do."
       >
-        <ul className="space-y-2.5 text-sm leading-relaxed text-muted-foreground">
+        <ul className="space-y-2 text-sm leading-relaxed text-muted-foreground">
           <li>
-            Runs entirely in your browser — no accounts, no tracking, no server
-            sees your links.
+            No accounts, no ads, and no tracking — your download history stays in
+            your browser&apos;s IndexedDB.
           </li>
           <li>
-            Downloads only from sources your browser is permitted to access
-            (Pinterest's public CDN, oEmbed when allowed, and your own files).
+            Resolves public <span className="font-mono text-foreground">pin.it</span>,{" "}
+            <span className="font-mono text-foreground">pinterest.com</span>, and{" "}
+            <span className="font-mono text-foreground">pinimg.com</span> links and streams the
+            original file directly.
           </li>
           <li>
-            Saves the original bytes — never re-encodes, never labels anything
-            "HD" that isn't.
+            Saves the original bytes — never re-encodes, never upscales, never
+            watermarks.
           </li>
           <li>
-            If a source is inaccessible, PinFetch tells you honestly instead of
-            faking a result.
-          </li>
-          <li>
-            Temporary blob URLs are revoked after use; history keeps metadata
-            only.
+            Temporary object URLs are revoked after download; history stores
+            lightweight metadata only.
           </li>
         </ul>
       </SettingsCard>
